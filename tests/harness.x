@@ -13,7 +13,17 @@
 (import editor/undo Undo)
 (import editor/keys Keys keys-cursor-report)
 (import editor/screen Pane pane-goto)
+(import editor/line Line)
+(import editor/history History history-file)
+(import x/tui/screen)
+(import x/sys/file)
 (import x/core/doors str-byte-ref str-byte-len)
+
+; KEYS, a list, taken by the line L: what the last one answered
+(def line-keys!
+  (fn (self l keys)
+    (if (null? keys) ()
+      ((fn (_ r) (if (null? (rest keys)) r (self l (rest keys)))) (l key! (first keys))))))
 
 ; keys over BYTES, a list: read answers each in turn, ready? whether any is left
 (def keys-over
