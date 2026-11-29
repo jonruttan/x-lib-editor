@@ -24,6 +24,15 @@ entry.
   terminal, or all of it. Rows, with colour cells or not, are written where
   they differ from the rows last drawn, and every escape is answered as a
   string for the host to write.
+- `editor/line`, class `Line`: a line typed in a field of one row, edited
+  as x-lang's own lines are, with x/repl/edit's `Edit`: by character and by
+  word, kills and the yank, Up and Down through the lines of its kind, and
+  ctrl-r and ctrl-s searching them as each key is typed. Its keys are
+  x/repl/term's `Term key` names, and it is drawn on an x/tui Screen row
+  at a column and width, answering the cursor's column.
+- `editor/history`, class `History`: the lines typed before, a list for
+  each kind, newest first, kept in a file a line a time,
+  `$XDG_STATE_HOME/x/NAME-history` for an application NAME.
 
 ```x
 (import editor/buffer Buffer)
@@ -51,7 +60,7 @@ make install
 A bundle that depends on it says so in its `bundle.xon`:
 
 ```x
-(requires-bundle "editor" "v0.1.0" "jonruttan/x-lib-editor")
+(requires-bundle "editor" "v0.3.0" "jonruttan/x-lib-editor")
 ```
 
 ## Working on it
