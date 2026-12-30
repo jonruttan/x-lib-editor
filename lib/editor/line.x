@@ -227,4 +227,6 @@
     (%ln-draw! screen row col cols (%ln-head (field 'search) prompt) prompt-style
                text (%ln-min (self point) (Str8 length text)) spans cursor-style)))
 
-(provide editor/line Line)
+; Line is the module's own, taken with (import editor/line Line): x-lang's
+; x/repl/line has a class of the name in the root.
+(provide editor/line (own Line))

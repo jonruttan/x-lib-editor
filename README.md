@@ -29,7 +29,9 @@ entry.
   word, kills and the yank, Up and Down through the lines of its kind, and
   ctrl-r and ctrl-s searching them as each key is typed. Its keys are
   x/repl/term's `Term key` names, and it is drawn on an x/tui Screen row
-  at a column and width, answering the cursor's column.
+  at a column and width, answering the cursor's column. The class is the
+  module's own, taken with `(import editor/line Line)`: x-lang's
+  x/repl/line has a `Line` in the root, and the two load together.
 - `editor/history`, class `History`: the lines typed before, a list for
   each kind, newest first, kept in a file a line a time,
   `$XDG_STATE_HOME/x/NAME-history` for an application NAME.
