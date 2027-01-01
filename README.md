@@ -62,7 +62,7 @@ make install
 A bundle that depends on it says so in its `bundle.xon`:
 
 ```x
-(requires-bundle "editor" "v0.3.0" "jonruttan/x-lib-editor")
+(requires-bundle "editor" "v0.4.0" "jonruttan/x-lib-editor")
 ```
 
 ## Working on it
