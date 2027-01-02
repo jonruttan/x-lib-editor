@@ -13,6 +13,10 @@
 ; before it is a record of its own.  The change count is the stack's height:
 ; each record pushed adds one, each popped takes one away.
 ;
+; What a pop undid is kept, and a redo makes it again, until a change of its
+; own is recorded.  busybox has no redo: a host that binds no key to it never
+; asks.
+;
 ; A pop answers what it did and says nothing: the messages, and where the
 ; cursor goes, are the editor's.
 
@@ -42,10 +46,12 @@
 ; method's own field accessors: GET is the method's field, PUT its
 ; set-field!.
 
-; a record pushed, the count one more
+; a record pushed, the count one more; what was undone before it can not be
+; made again
 (def %u-record!
   (fn (_ get put start type text)
     (put 'stack (pair (list type start (rest text) (first text)) (get 'stack)))
+    (put 'undone ())
     (put 'modified (%u+ (get 'modified) 1))))
 
 ; a deletion of the whole text keeps one byte fewer: the newline an empty
@@ -114,8 +120,9 @@
 (def-class Undo ()
   (doc "busybox vi's undo for one Buffer: a stack of records, each the text put in or taken out at a place, chained or not, and a queue that makes a run of single bytes one record."
     (note "A record is (TYPE START LENGTH TEXT); TEXT, a raw buffer, is what a deletion took.")
+    (note "What a pop undid is kept newest first, each pop's records oldest first, as (RECORD LESS AT BUFFER . LENGTH): LESS what the pop took from the change count, AT and the rest the bytes it took out, or nil when it took none.")
     (example "(let ((b (Buffer make))) (let ((u (Undo make b))) (u push-insert! 0 2 (Undo alone)) (b insert! 0 \"ab\") (u pop!) (b end)))" "0")
-    (see push-insert!) (see push-delete!) (see pop!))
+    (see push-insert!) (see push-delete!) (see pop!) (see redo!))
 
   buf       ; the Buffer
   stack     ; the records, newest first
@@ -124,6 +131,7 @@
   spos      ; where the queued change starts
   bytes     ; the bytes a queued deletion took, leftmost first
   modified  ; the change count
+  undone    ; what pops undid, for redo!
 
   (static
     ; how a change may be undone, as a caller says it
@@ -146,7 +154,7 @@
       (doc "Nothing to undo and nothing queued, for BUF."
         (returns Undo "A new undo")
         (example "((Undo make (Buffer make)) modified)" "0"))
-      (new-from self (list 'buf buf 'stack () 'q 0 'state 64 'spos 0 'bytes () 'modified 0)))
+      (new-from self (list 'buf buf 'stack () 'q 0 'state 64 'spos 0 'bytes () 'modified 0 'undone ())))
 
     (method chained? (self (param type INTEGER "A record's type"))
       (doc "Whether a record of TYPE is chained to the one below it, so a pop goes on to that one."
@@ -177,9 +185,10 @@
     (field 'stack))
 
   (method flush! (self)
-    (doc "busybox's flush_undo_data: nothing to undo, for a new text. The queue is kept."
+    (doc "busybox's flush_undo_data: nothing to undo or redo, for a new text. The queue is kept."
       (returns Undo "self"))
     (set-field! 'stack ())
+    (set-field! 'undone ())
     self)
 
   ; --- pushing -----------------------------------------------------------------
@@ -225,36 +234,79 @@
       (returns LIST "The records undone")
       (example "(let ((b (Buffer make))) (let ((u (Undo make b))) (b insert! 0 \"abc\") (u push-delete! 1 1 (Undo alone)) (b delete! 1 1) (u pop!)))" "((1 1 1 1))"))
     (%u-commit! field set-field!)
-    (List reverse (self %pop-on! ())))
+    (List reverse (self %pop-on! () ())))
 
-  (method %pop-on! (self (param done LIST "What was undone, newest first"))
+  (method %pop-on! (self (param done LIST "What was undone, newest first")
+                         (param kept LIST "The same for redo!, oldest record first"))
     (doc "Records undone until one not chained, or none left." (returns LIST "DONE and these"))
     (let ((stack (field 'stack)))
-      (if (null? stack) done
-        (let ((rec (first stack)))
-          (let ((type (first rec)))
-            (self %apply! rec)
+      (if (null? stack) (do (self %keep! kept) done)
+        (let ((rec (first stack)) (count (field 'modified)))
+          (let ((type (first rec)) (gone (self %apply! rec)))
             (let ((entry (list type (first (rest rec)) (first (rest (rest rec))) (field 'modified))))
-              (set-field! 'stack (rest (field 'stack)))
+              (set-field! 'stack (rest stack))
               (set-field! 'modified (%u- (field 'modified) 1))
-              (if (Undo chained? type)
-                (self %pop-on! (pair entry done))
-                (pair entry done))))))))
+              (let ((more (pair (pair rec (pair (%u- count (field 'modified)) gone)) kept)))
+                (if (Undo chained? type)
+                  (self %pop-on! (pair entry done) more)
+                  (do (self %keep! more) (pair entry done))))))))))
+
+  (method %keep! (self (param kept LIST "One pop's records, oldest first"))
+    (doc "KEPT put by for redo!, unless the pop undid nothing." (returns Undo "self"))
+    (if (null? kept) () (set-field! 'undone (pair kept (field 'undone))))
+    self)
 
   (method %apply! (self (param rec LIST "A record"))
     (doc "A record's change taken back: a deletion's bytes put in again, an insertion's taken out."
-      (returns Undo "self"))
+      (returns ANY "(AT BUFFER . LENGTH), the bytes taken out, or nil"))
     (let ((type (first rec)) (start (first (rest rec))) (len (first (rest (rest rec))))
           (b (field 'buf)))
       (match
-        ((Undo deletion? type) (b insert! start (first (rest (rest (rest rec)))) len))
+        ((Undo deletion? type)
+          (do (b insert! start (first (rest (rest (rest rec)))) len) ()))
         ((if (= type 0) #t (= type 2))
           (let ((q (%u- (%u+ start len) 1)))
-            ; busybox's text_hole_delete counts one down, then one up when the
-            ; bytes go
-            (if (b closes? start q) () (set-field! 'modified (%u- (field 'modified) 1)))
-            (b delete! start q)))
-        (#t ())))
+            (if (b closes? start q)
+              (let ((at (if (%u< q start) q start)) (to (if (%u< q start) start q)))
+                (let ((gone (pair at (b copy at (%u+ (%u- to at) 1)))))
+                  (b delete! start q)
+                  gone))
+              ; busybox's text_hole_delete counts one down, then one up when
+              ; the bytes go
+              (do (set-field! 'modified (%u- (field 'modified) 1)) ()))))
+        (#t ()))))
+
+  ; --- making again ------------------------------------------------------------
+
+  (method redo! (self)
+    (doc "What the newest pop undid, made again, and there for the next pop. Answers what each record did, in the order they were first made, as (TYPE START LENGTH COUNT), COUNT the change count after it; nothing when there was nothing to redo."
+      (returns LIST "The records made again")
+      (note "A change recorded since the pop leaves nothing to redo.")
+      (example "(let ((b (Buffer make))) (let ((u (Undo make b))) (u push-insert! 0 2 (Undo alone)) (b insert! 0 \"ab\") (u pop!) (list (u redo!) (Str8 sub 0 (b end) (b text)))))" "(((0 0 2 1)) \"ab\")")
+      (example "(null? ((Undo make (Buffer make)) redo!))" "#t"))
+    (%u-commit! field set-field!)
+    (let ((undone (field 'undone)))
+      (if (null? undone) ()
+        (do (set-field! 'undone (rest undone))
+            (List map (fn (_ kept) (self %again! kept)) (first undone))))))
+
+  (method %again! (self (param kept LIST "(RECORD LESS . GONE), as a pop kept it"))
+    (doc "A record's change made again, and the record put back on the stack."
+      (returns LIST "(TYPE START LENGTH COUNT)"))
+    (let ((rec (first kept)) (gone (rest (rest kept))) (b (field 'buf)))
+      (let ((type (first rec)) (start (first (rest rec))) (len (first (rest (rest rec)))))
+        (match
+          ((not (null? gone)) (b insert! (first gone) (first (rest gone)) (rest (rest gone))))
+          ((if (Undo deletion? type) (%u< 0 len) #f) (b delete! start (%u- (%u+ start len) 1)))
+          (#t ()))
+        (set-field! 'stack (pair rec (field 'stack)))
+        (set-field! 'modified (%u+ (field 'modified) (first (rest kept))))
+        (list type start len (field 'modified)))))
+
+  (method forget-undone! (self)
+    (doc "Nothing to redo: for a pop that is part of typing, as a backspace in vi's replace mode is."
+      (returns Undo "self"))
+    (set-field! 'undone ())
     self))
 
 (provide editor/undo Undo)

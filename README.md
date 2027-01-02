@@ -16,7 +16,7 @@ entry.
   key without a send.
 - `editor/undo`, class `Undo`: busybox vi's undo for one Buffer, with
   chained records and a queue that makes a run of typing one change. A pop
-  answers what it undid and prints nothing.
+  answers what it undid and prints nothing, and a redo makes it again.
 - `editor/keys`, class `Keys`: busybox's read_key over a host's bytes. A key
   is a byte, or a negative code for a known escape sequence; a lone Escape is
   the Escape key, and a cursor report is a key with its numbers kept.
