@@ -191,3 +191,138 @@ committed, not as it was.
 ```
 ---
     (() ())
+
+## making again
+
+### an insertion undone is put back where it was
+
+```x
+(let ((b (Buffer make)))
+  (let ((u (Undo make b)))
+    (b insert! 0 "ad\n")
+    (u push-insert! 1 2 (Undo alone))
+    (b insert! 1 "bc")
+    (u pop!)
+    (def undone (Str8 sub 0 (b end) (b text)))
+    (def again (u redo!))
+    (list undone again (Str8 sub 0 (b end) (b text)) (u modified))))
+```
+---
+    ("ad\n" ((0 1 2 1)) "abcd\n" 1)
+
+### a deletion undone is made again, and can be undone again
+
+```x
+(let ((b (Buffer make)))
+  (let ((u (Undo make b)))
+    (b insert! 0 "abc")
+    (u push-delete! 1 1 (Undo alone))
+    (b delete! 1 1)
+    (u pop!)
+    (def again (u redo!))
+    (def text (Str8 sub 0 (b end) (b text)))
+    (u pop!)
+    (list again text (Str8 sub 0 (b end) (b text)) (u modified))))
+```
+---
+    (((1 1 1 1)) "ac" "abc" 0)
+
+### a chain comes back whole, in the order it was made
+
+```x
+(let ((b (Buffer make)))
+  (let ((u (Undo make b)))
+    (u push-insert! 0 1 (Undo alone))
+    (b insert! 0 "x")
+    (u push-insert! 1 1 (Undo chain))
+    (b insert! 1 "y")
+    (u pop!)
+    (def again (u redo!))
+    (def text (Str8 sub 0 (b end) (b text)))
+    (list again text (u pop!) (b end))))
+```
+---
+    (((0 0 1 1) (2 1 1 2)) "xy" ((2 1 1 2) (0 0 1 1)) 0)
+
+### a run of typing comes back as one
+
+```x
+(let ((b (Buffer make)))
+  (let ((u (Undo make b)))
+    (u push-insert! 0 1 (Undo queued))
+    (b insert! 0 "a")
+    (u push-insert! 1 1 (Undo queued))
+    (b insert! 1 "b")
+    (u pop!)
+    (list (u redo!) (Str8 sub 0 (b end) (b text)))))
+```
+---
+    (((0 0 2 1)) "ab")
+
+### the last one undone is made again first
+
+```x
+(let ((b (Buffer make)))
+  (let ((u (Undo make b)))
+    (u push-insert! 0 1 (Undo alone))
+    (b insert! 0 "a")
+    (u push-insert! 1 1 (Undo alone))
+    (b insert! 1 "b")
+    (u pop!)
+    (u pop!)
+    (u redo!)
+    (def one (Str8 sub 0 (b end) (b text)))
+    (u redo!)
+    (list one (Str8 sub 0 (b end) (b text)) (u redo!))))
+```
+---
+    ("a" "ab" ())
+
+### a change after an undo leaves nothing to make again
+
+```x
+(let ((b (Buffer make)))
+  (let ((u (Undo make b)))
+    (u push-insert! 0 1 (Undo alone))
+    (b insert! 0 "a")
+    (u pop!)
+    (u push-insert! 0 1 (Undo queued))
+    (b insert! 0 "z")
+    (list (u redo!) (Str8 sub 0 (b end) (b text)))))
+```
+---
+    (() "z")
+
+### the count moves by as much as the undo took, from a written text too
+
+```x
+(let ((b (Buffer make)))
+  (let ((u (Undo make b)))
+    (u push-insert! 0 1 (Undo alone))
+    (b insert! 0 "a")
+    (u pop!)
+    (u modified! 0)
+    (u redo!)
+    (u modified)))
+```
+---
+    1
+
+### flushing, or forgetting, leaves nothing to make again
+
+```x
+(let ((b (Buffer make)))
+  (let ((u (Undo make b)))
+    (u push-insert! 0 1 (Undo alone))
+    (b insert! 0 "a")
+    (u pop!)
+    (u flush!)
+    (def flushed (u redo!))
+    (u push-insert! 0 1 (Undo alone))
+    (b insert! 0 "a")
+    (u pop!)
+    (u forget-undone!)
+    (list flushed (u redo!))))
+```
+---
+    (() ())
